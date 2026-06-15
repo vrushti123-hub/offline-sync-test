@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Offline-First Sync Tester</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, sans-serif; background: #f5f5f5; color: #222; min-height: 100vh; }
+  header { background: #fff; border-bottom: 1px solid #e0e0e0; padding: 16px 24px; display: flex; align-items: center; gap: 12px; }
+  header h1 { font-size: 18px; font-weight: 600; }
+  .net-badge { display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 99px; font-size: 13px; font-weight: 500; border: 1px solid; margin-left: auto; cursor: pointer; transition: all 0.2s; }
+  .net-badge.online { background: #e8f5e9; border-color: #a5d6a7; color: #2e7d32; }
+  .net-badge.offline { background: #fce4ec; border-color: #f48fb1; color: #c62828; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .dot.online { background: #43a047; }
+  .dot.offline { background: #e53935; }
+  main { max-width: 960px; margin: 24px auto; padding: 0 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card { background: #fff; border-radius: 12px; border: 1px solid #e0e0e0; padding: 16px; }
+  .card h2 { font-size: 14px; font-weight: 600; color: #666; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 12px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  button { padding: 8px 14px; border-radius: 8px; border: 1px solid #ddd; background: #fff; font-size: 13px; cursor: pointer; transition: all 0.15s; }
+  button:hover { background: #f5f5f5; }
+  button.danger { border-color: #f48fb1; color: #c62828; }
+  button.danger:hover { background: #fce4ec; }
+  .input-row { display: flex; gap: 8px; margin-bottom: 16px; }
+  input[type=text] { flex: 1; padding: 8px 12px; border-radius: 8px; border: 1px solid #ddd; font-size: 13px; }
+  input[type=text]:focus { outline: none; border-color: #90caf9; }
+  .entry { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; margin-bottom: 6px; font-size: 13px; }
+  .entry.synced { background: #e8f5e9; color: #2e7d32; }
+  .entry.pending { background: #fff8e1; color: #f57f17; }
+  .entry.conflict { background: #fce4ec; color: #c62828; }
+  .entry .id { font-size: 11px; opacity: 0.6; margin-left: auto; }
+  .entry .del-btn { margin-left: 4px; padding: 2px 7px; font-size: 11px; border-radius: 5px; border: 1px solid currentColor; background: transparent; cursor: pointer; color: inherit; opacity: 0.7; }
+  .empty { font-size: 13px; color: #aaa; padding: 8px 0; }
+  .stat-row { display: flex; gap: 12px; margin-bottom: 16px; }
+  .stat { flex: 1; background: #f5f5f5; border-radius: 8px; padding: 10px; text-align: center; }
+  .stat .val { font-size: 22px; font-weight: 600; }
+  .stat .lbl { font-size: 11px; color: #888; margin-top: 2px; }
+  .log-wrap { max-height: 200px; overflow-y: auto; }
+  .log-entry { font-size: 12px; padding: 4px 0; border-bottom: 1px solid #f0f0f0; display: flex; gap: 8px; }
+  .log-entry .time { color: #aaa; flex-shrink: 0; }
+  .log-entry .status { font-weight: 600; }
+  .status.created { color: #2e7d32; }
+  .status.updated { color: #1565c0; }
+  .status.deleted { color: #b71c1c; }
+  .status.conflict { color: #e65100; }
+  .queue-badge { display: inline-block; background: #fff8e1; color: #f57f17; border: 1px solid #ffe082; border-radius: 99px; font-size: 11px; padding: 2px 8px; margin-left: 8px; }
+  @media (max-width: 640px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Offline-First Sync Tester</h1>
+  <div class="net-badge online" id="net-badge" onclick="toggleNetwork()" title="Click to toggle network">
+    <span class="dot online" id="dot"></span>
+    <span id="net-label">Online</span>
+  </div>
+</header>
+
+<main>
+  <div class="card" style="grid-column: 1 / -1">
+    <div class="stat-row">
+      <div class="stat"><div class="val" id="stat-local">0</div><div class="lbl">Local records</div></div>
+      <div class="stat"><div class="val" id="stat-queue">0</div><div class="lbl">Pending queue</div></div>
+      <div class="stat"><div class="val" id="stat-server">0</div><div class="lbl">Server records</div></div>
+      <div class="stat"><div class="val" id="stat-conflicts">0</div><div class="lbl">Conflicts</div></div>
+    </div>
+    <div class="input-row">
+      <input type="text" id="new-label" placeholder="Type a record label (e.g. 'John's phone number')" onkeydown="if(event.key==='Enter')addRecord()">
+      <button onclick="addRecord()">+ Add record</button>
+    </div>
+    <div class="actions">
+      <button onclick="addRecord('Updated email address')">Edit email</button>
+      <button onclick="addRecord('Changed phone number')">Edit phone</button>
+      <button onclick="addRecord('New CRM entry')">New entry</button>
+      <button onclick="simulateConflict()">⚡ Conflict</button>
+      <button onclick="forceSyncNow()">↑ Sync now</button>
+      <button class="danger" onclick="clearAll()">Clear all</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Local storage <span class="queue-badge" id="queue-label" style="display:none"></span></h2>
+    <div id="local-list"><p class="empty">No records yet.</p></div>
+  </div>
+
+  <div class="card">
+    <h2>Server records</h2>
+    <div id="server-list"><p class="empty">Server is empty.</p></div>
+  </div>
+
+  <div class="card" style="grid-column: 1 / -1">
+    <h2>Sync log</h2>
+    <div class="log-wrap" id="log-wrap"><p class="empty">No activity yet.</p></div>
+  </div>
+</main>
+
+<script>
+let isOnline = true;
+let localRecords = JSON.parse(localStorage.getItem('sync_records') || '[]');
+let syncQueue = JSON.parse(localStorage.getItem('sync_queue') || '[]');
+let conflictCount = 0;
+let counter = localRecords.length + 1;
+
+function save() {
+  localStorage.setItem('sync_records', JSON.stringify(localRecords));
+  localStorage.setItem('sync_queue', JSON.stringify(syncQueue));
+}
+
+function log(action, id, status, label) {
+  const wrap = document.getElementById('log-wrap');
+  if (wrap.querySelector('.empty')) wrap.innerHTML = '';
+  const d = document.createElement('div');
+  d.className = 'log-entry';
+  const time = new Date().toLocaleTimeString();
+  d.innerHTML = `<span class="time">${time}</span><span class="status ${status}">${status.toUpperCase()}</span><span>${action}: "${label || id}"</span>`;
+  wrap.prepend(d);
+}
+
+function render() {
+  const localList = document.getElementById('local-list');
+  const serverList = document.getElementById('server-list');
+
+  if (localRecords.length === 0) {
+    localList.innerHTML = '<p class="empty">No records yet.</p>';
+  } else {
+    localList.innerHTML = localRecords.map(r =>
+      `<div class="entry ${r.synced ? 'synced' : 'pending'}">
+        ${r.synced ? '✓' : '⏳'} ${r.label}
+        <span class="id">#${r.id}</span>
+        <button class="del-btn" onclick="deleteRecord('${r.id}')">✕</button>
+      </div>`
+    ).join('');
+  }
+
+  const pendingCount = syncQueue.length;
+  const qLabel = document.getElementById('queue-label');
+  if (pendingCount > 0) {
+    qLabel.style.display = '';
+    qLabel.textContent = `${pendingCount} pending`;
+  } else {
+    qLabel.style.display = 'none';
+  }
+
+  document.getElementById('stat-local').textContent = localRecords.length;
+  document.getElementById('stat-queue').textContent = pendingCount;
+  document.getElementById('stat-conflicts').textContent = conflictCount;
+
+  fetchServerRecords();
+}
+
+async function fetchServerRecords() {
+  if (!isOnline) return;
+  try {
+    const res = await fetch('/api/records');
+    const data = await res.json();
+    const serverList = document.getElementById('server-list');
+    document.getElementById('stat-server').textContent = data.records.length;
+    if (data.records.length === 0) {
+      serverList.innerHTML = '<p class="empty">Server is empty.</p>';
+    } else {
+      serverList.innerHTML = data.records.map(r =>
+        `<div class="entry synced">✓ ${r.label} <span class="id">#${r.id}</span></div>`
+      ).join('');
+    }
+  } catch(e) {}
+}
+
+function addRecord(label) {
+  const inp = document.getElementById('new-label');
+  const lbl = label || inp.value.trim() || `Record #${counter}`;
+  inp.value = '';
+  const id = 'rec_' + Date.now();
+  const record = { id, label: lbl, timestamp: Date.now(), synced: false };
+  localRecords.unshift(record);
+  counter++;
+  log('Step 1-2: Save local', id, 'created', lbl);
+
+  if (isOnline) {
+    log('Step 3: Check network', id, 'created', 'Online → syncing');
+    syncToServer([record]);
+  } else {
+    syncQueue.push({ ...record, action: 'upsert' });
+    log('Step 4B: Queue', id, 'updated', 'Added to sync queue');
+  }
+  save();
+  render();
+}
+
+function deleteRecord(id) {
+  const idx = localRecords.findIndex(r => r.id === id);
+  if (idx === -1) return;
+  const rec = localRecords[idx];
+  localRecords.splice(idx, 1);
+  if (isOnline) {
+    syncToServer([{ ...rec, action: 'delete' }]);
+  } else {
+    syncQueue.push({ ...rec, action: 'delete' });
+    log('Step 4B: Queue', id, 'deleted', 'Delete queued');
+  }
+  save();
+  render();
+}
+
+async function syncToServer(changes) {
+  try {
+    const res = await fetch('/api/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ changes })
+    });
+    const data = await res.json();
+    for (const result of data.results) {
+      if (result.status === 'conflict') {
+        conflictCount++;
+        log('Step 7: Conflict', result.id, 'conflict', 'Server has newer data — keeping server version');
+        const local = localRecords.find(r => r.id === result.id);
+        if (local && result.serverRecord) {
+          local.label = result.serverRecord.label;
+          local.synced = true;
+        }
+      } else {
+        const local = localRecords.find(r => r.id === result.id);
+        if (local) local.synced = true;
+        log(`Step 4A: Server ${result.status}`, result.id, result.status, changes.find(c=>c.id===result.id)?.label || result.id);
+      }
+    }
+    log('Step 8-9: Confirmed', '-', 'updated', `${data.results.length} change(s) synced ✓`);
+    save();
+    render();
+  } catch(e) {
+    log('Sync error', '-', 'conflict', e.message);
+  }
+}
+
+async function forceSyncNow() {
+  if (!isOnline || syncQueue.length === 0) return;
+  log('Step 6: Process queue', '-', 'updated', `Flushing ${syncQueue.length} items`);
+  const items = [...syncQueue];
+  syncQueue = [];
+  await syncToServer(items);
+}
+
+function simulateConflict() {
+  const id = 'conflict_' + Date.now();
+  const ts = Date.now() - 5000;
+  const record = { id, label: 'Address field (old version)', timestamp: ts, synced: false };
+  localRecords.unshift(record);
+  syncQueue.push({ ...record, action: 'upsert' });
+  log('Step 7: Conflict setup', id, 'conflict', 'Older timestamp — server will win');
+  save();
+  if (isOnline) syncToServer([{ ...record, action: 'upsert' }]);
+  render();
+}
+
+function toggleNetwork() {
+  isOnline = !isOnline;
+  const badge = document.getElementById('net-badge');
+  const dot = document.getElementById('dot');
+  const label = document.getElementById('net-label');
+  badge.className = 'net-badge ' + (isOnline ? 'online' : 'offline');
+  dot.className = 'dot ' + (isOnline ? 'online' : 'offline');
+  label.textContent = isOnline ? 'Online' : 'Offline';
+
+  if (isOnline && syncQueue.length > 0) {
+    log('Step 5: Reconnected', '-', 'updated', `Detected — ${syncQueue.length} queued items`);
+    setTimeout(() => forceSyncNow(), 500);
+  } else if (!isOnline) {
+    log('Network lost', '-', 'deleted', 'App is now offline');
+  }
+  render();
+}
+
+async function clearAll() {
+  localRecords = [];
+  syncQueue = [];
+  conflictCount = 0;
+  save();
+  if (isOnline) await fetch('/api/records', { method: 'DELETE' });
+  document.getElementById('log-wrap').innerHTML = '<p class="empty">No activity yet.</p>';
+  render();
+}
+
+render();
+setInterval(() => { if (isOnline) fetchServerRecords(); }, 5000);
+</script>
+</body>
+</html>
